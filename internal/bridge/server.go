@@ -38,6 +38,7 @@ func NewServer(path string) *Server {
 	}
 }
 
+// Event returns a channel that can be used to send events to the backend. The channel is buffered and will block if the buffer is full.
 func (s *Server) Event() <-chan EventData {
 	return s.event
 }

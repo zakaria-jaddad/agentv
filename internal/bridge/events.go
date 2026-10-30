@@ -7,7 +7,7 @@ type EventData []byte
 type Event types.EventName
 
 const (
-	VectorStatus   Event = "subagent:status" // Send
+	SubAgentStatus Event = "subagent:status" // Send
 	AgentHeartBeat Event = "agent:heartbeat" // Send
 	AgentData      Event = "agent:data"      // Send
 	VectorStart    Event = "vector:start"    // Get -> Send

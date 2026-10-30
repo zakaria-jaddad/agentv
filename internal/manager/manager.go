@@ -30,17 +30,17 @@ type Manager struct {
 }
 
 func New(
-	agentv *agentv.Agentv,
+	a *agentv.Agentv,
 	conf *config.Config,
 	backendClient *backend.Client,
 	bridgeServer *bridge.Server,
 
 ) *Manager {
 
-	pipeline := newPipeLine(bridgeServer.Event(), backendClient)
-	vec := vector.New(conf.Vector.Binary, conf.Vector.Config, agentv)
+	pipeline := newPipeLine(bridgeServer.Event(), backendClient.EmitAgentData)
+	vec := vector.New(conf.Vector.Binary, conf.Vector.Config, backendClient.EmitSubAgentStatus)
 	return &Manager{
-		Agent:         agentv,
+		Agent:         a,
 		Config:        conf,
 		BackendClient: backendClient,
 		BridgeServer:  bridgeServer,
@@ -56,13 +56,6 @@ func (m *Manager) Start(ctx context.Context) error {
 	if err := m.Vector.ValidateConfig(); err != nil {
 		log.Fatalf("%v", err)
 	}
-
-	// Set up status change callbacks
-	m.Vector.OnStatusChange(func(status agentv.VectorStatus) {
-		log.Printf("Vector status changed to: %v", status)
-		// Send status update to backend
-		m.BackendClient.SendStatusUpdate(status)
-	})
 
 	// Start Vector in background
 	if err := m.Vector.Start(m.ctx); err != nil {
@@ -93,35 +86,15 @@ func (m *Manager) Start(ctx context.Context) error {
 			case <-m.ctx.Done():
 				return
 			case <-ticker.C:
-				// heart beat
-				m.BackendClient.Emit(string(bridge.AgentHeartBeat), m.Agent.Vector)
+				if err := m.BackendClient.EmitHeartbeat(m.Agent.Connection); err != nil {
+					log.Printf("failed to emit heartbeat: %v", err)
+				}
 			}
 		}
 	}()
 
 	return nil
 }
-
-// a go routine for background health check
-// NOTE: Should i keep this
-// func (m *Manager) runBackgroundTask(ctx context.Context) {
-// 	defer m.wg.Done()
-// 	ticker := time.NewTicker(30 * time.Second)
-// 	defer ticker.Stop()
-// 	for {
-// 		select {
-// 		case <-ctx.Done():
-// 			return
-// 		case <-ticker.C:
-// 			// health check
-// 			if m.Vector.IsRunning() == false {
-// 				// log.Println("Vector not running, attempting restart...")
-// 				// if err := m.Vector.Restart(ctx); err != nil {
-// 				// 	log.Printf("Failed to restart vector: %v", err)
-// 			}
-// 		}
-// 	}
-// }
 
 // Restart restarts Vector
 func (m *Manager) RestartVector() error {

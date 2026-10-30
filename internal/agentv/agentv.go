@@ -8,12 +8,13 @@ import (
 
 type Status string
 
-const (
-	StatusPending  Status = "pending"
-	StatusActive   Status = "active"
-	StatusDisabled Status = "disabled"
-	StatusRevoked  Status = "revoked"
-)
+// TODO: add this functionality
+// const (
+// 	StatusPending  Status = "pending"
+// 	StatusActive   Status = "active"
+// 	StatusDisabled Status = "disabled"
+// 	StatusRevoked  Status = "revoked"
+// )
 
 type ConnectionStatus string
 
@@ -21,17 +22,6 @@ const (
 	ConnectionDisconnected ConnectionStatus = "disconnected"
 	ConnectionConnecting   ConnectionStatus = "connecting"
 	ConnectionConnected    ConnectionStatus = "connected"
-)
-
-type VectorStatus string
-
-const (
-	VectorStopped  VectorStatus = "stopped"
-	VectorStarting VectorStatus = "starting"
-	VectorRunning  VectorStatus = "running"
-	VectorStopping VectorStatus = "stopping"
-	VectorCrashed  VectorStatus = "crashed"
-	VectorError    VectorStatus = "error"
 )
 
 type Agentv struct {
@@ -44,9 +34,7 @@ type Agentv struct {
 	Version       string
 	VectorVersion string
 
-	Status     Status
-	Connection ConnectionStatus
-	Vector     VectorStatus
+	Status ConnectionStatus
 
 	CreatedAt          time.Time
 	LastSeenAt         time.Time
@@ -56,11 +44,9 @@ type Agentv struct {
 
 func New(name string) *Agentv {
 	return &Agentv{
-		Name:       name,
-		Status:     StatusPending,
-		Connection: ConnectionConnecting,
-		Vector:     VectorStopped,
-		CreatedAt:  time.Now(),
+		Name:      name,
+		Status:    ConnectionConnecting,
+		CreatedAt: time.Now(),
 	}
 }
 

@@ -13,19 +13,15 @@ import (
 
 const backendRetryDelay = time.Second
 
-type Sender interface {
-	SendEvent(event string, data bridge.EventData) error
-}
-
 type PipeLine struct {
-	input  <-chan bridge.EventData
-	sender Sender
+	input            <-chan bridge.EventData
+	emitDataCallback func(data bridge.EventData) error
 }
 
-func newPipeLine(input <-chan bridge.EventData, sender Sender) *PipeLine {
+func newPipeLine(input <-chan bridge.EventData, emitDataCallback func(data bridge.EventData) error) *PipeLine {
 	return &PipeLine{
-		input:  input,
-		sender: sender,
+		input:            input,
+		emitDataCallback: emitDataCallback,
 	}
 }
 
@@ -52,7 +48,7 @@ func (p *PipeLine) Run(ctx context.Context) {
 
 func (p *PipeLine) sendWithRetry(ctx context.Context, data bridge.EventData) error {
 	for {
-		err := p.sender.SendEvent(string(bridge.AgentData), data)
+		err := p.emitDataCallback(data)
 		if err == nil {
 			return nil
 		}

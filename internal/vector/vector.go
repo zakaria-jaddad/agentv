@@ -8,8 +8,17 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+)
 
-	"github.com/zakaria-jaddad/agentv/internal/agentv"
+type VectorStatus string
+
+const (
+	VectorStopped  VectorStatus = "stopped"
+	VectorStarting VectorStatus = "starting"
+	VectorRunning  VectorStatus = "running"
+	VectorStopping VectorStatus = "stopping"
+	VectorCrashed  VectorStatus = "crashed"
+	VectorError    VectorStatus = "error"
 )
 
 const (
@@ -25,30 +34,42 @@ type vectorProcess struct {
 }
 
 type Vector struct {
-	Binary string         // path to the vector binary
-	Config string         // path to the vector configuration file
-	Agent  *agentv.Agentv // agent runtime state used to report vector status
+	Binary string       // path to the vector binary
+	Config string       // path to the vector configuration file
+	status VectorStatus // current status of the vector process. status should be one of the VectorStatus constants and guarded bu mu mutex
 
 	mu          sync.RWMutex
 	lifecycleMu sync.Mutex
-	running     bool
 	current     *vectorProcess
 
-	// Status callbacks
-	onStatusChange func(status agentv.VectorStatus)
+	// NOTE: onStatusChange is called with the new status whenever the vector process changes state. It is called from a goroutine that monitors the vector process, so it should not block for long.
+	// WARNING: It is not safe to call this function since it lacks synchronization. If you need to call this function from multiple goroutines, you should use a mutex to synchronize access to it.
+	// onStatusChange used a placeholder to get the sender function from backend package
+	// use onStatusChangeLocked for backend interaction on the vector instance
+	onStatusChange func(status VectorStatus) error
 }
 
-func (v *Vector) OnStatusChange(callback func(status agentv.VectorStatus)) {
+func (v *Vector) onStatusChangeLocked(status VectorStatus) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.onStatusChange = callback
+	if err := v.onStatusChange(status); err != nil {
+		log.Printf("failed to send vector status change to backend: %v", err)
+	}
 }
 
-func New(binary string, config string, agent *agentv.Agentv) *Vector {
+func (v *Vector) setStatus(status VectorStatus) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.status = status
+	log.Printf("Vector status changed to: %v", status)
+}
+
+func New(binary string, config string,
+	onStatusChangeCallback func(status VectorStatus) error) *Vector {
 	return &Vector{
-		Binary: binary,
-		Config: config,
-		Agent:  agent,
+		Binary:         binary,
+		Config:         config,
+		onStatusChange: onStatusChangeCallback,
 	}
 }
 
@@ -119,11 +140,13 @@ func (v *Vector) startLocked(ctx context.Context) error {
 			v.current = nil
 		}
 		v.mu.Unlock()
-		v.setStatus(agentv.VectorError)
+		v.setStatus(VectorError)
+		v.onStatusChangeLocked(VectorError)
 		return fmt.Errorf("start vector: %w", err)
 	}
 
-	v.setStatus(agentv.VectorRunning)
+	v.setStatus(VectorRunning)
+	v.onStatusChangeLocked(VectorRunning)
 	log.Printf("Vector started with PID: %d", cmd.Process.Pid)
 	go v.monitorProcess(ctx, p)
 	return nil
@@ -135,19 +158,6 @@ func (v *Vector) Start(ctx context.Context) error {
 	v.lifecycleMu.Lock()
 	defer v.lifecycleMu.Unlock()
 	return v.startLocked(ctx)
-}
-
-func (v *Vector) setStatus(status agentv.VectorStatus) {
-	v.Agent.Vector = status
-
-	v.mu.RLock()
-	callback := v.onStatusChange
-	v.mu.RUnlock()
-
-	if callback != nil {
-		// send changed status to backend
-		callback(status)
-	}
 }
 
 func (v *Vector) monitorProcess(parentCtx context.Context, p *vectorProcess) {
@@ -168,13 +178,16 @@ func (v *Vector) monitorProcess(parentCtx context.Context, p *vectorProcess) {
 	switch {
 	case waitErr != nil && !expectedStop:
 		log.Printf("Vector crashed: %v", waitErr)
-		v.setStatus(agentv.VectorCrashed)
+		v.setStatus(VectorCrashed)
+		v.onStatusChangeLocked(VectorCrashed)
 	case waitErr != nil:
 		log.Printf("Vector stopped after shutdown request: %v", waitErr)
-		v.setStatus(agentv.VectorStopped)
+		v.setStatus(VectorStopped)
+		v.onStatusChangeLocked(VectorStopped)
 	default:
 		log.Println("Vector exited normally")
-		v.setStatus(agentv.VectorStopped)
+		v.setStatus(VectorStopped)
+		v.onStatusChangeLocked(VectorStopped)
 	}
 
 	// Do not allow a replacement until final status publication is complete.
@@ -196,7 +209,8 @@ func (v *Vector) stopLocked() error {
 	p.stopping = true
 	v.mu.Unlock()
 
-	v.setStatus(agentv.VectorStopping)
+	v.setStatus(VectorStopping)
+	v.onStatusChangeLocked(VectorStopping)
 	log.Println("Stopping Vector with SIGINT")
 	p.cancel() // process cancelation
 

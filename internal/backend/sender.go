@@ -1,20 +1,19 @@
 package backend
 
 import (
-	"fmt"
-
 	"github.com/zakaria-jaddad/agentv/internal/agentv"
 	"github.com/zakaria-jaddad/agentv/internal/bridge"
+	"github.com/zakaria-jaddad/agentv/internal/vector"
 )
 
-func (c *Client) SendEvent(event string, data bridge.EventData) error {
-	return c.Emit(event, string(data))
+func (c *Client) EmitAgentData(data bridge.EventData) error {
+	return c.Emit(string(bridge.AgentData), string(data))
 }
 
-func (c *Client) SendStatusUpdate(status agentv.VectorStatus) error {
+func (c *Client) EmitHeartbeat(connectionStatus agentv.ConnectionStatus) error {
+	return c.Emit(string(bridge.AgentHeartBeat), connectionStatus)
+}
 
-	if err := c.Emit(string(bridge.VectorStatus), status); err != nil {
-		return fmt.Errorf("emit failed: %v", err)
-	}
-	return nil
+func (c *Client) EmitSubAgentStatus(subaAgentStatus vector.VectorStatus) error {
+	return c.Emit(string(bridge.SubAgentStatus), subaAgentStatus)
 }

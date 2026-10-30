@@ -6,7 +6,7 @@ SRC			= ./cmd/agentv
 all: $(NAME1)
 
 $(NAME1):
-	go build -ldflags="-s -w" -o $@ $(SRC)
+	go build -race -ldflags="-s -w" -o $@ $(SRC)
 
 clean:
 	$(RM) *.out *.coverprofile profile.cov *.test
