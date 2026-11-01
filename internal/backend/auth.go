@@ -13,17 +13,8 @@ import (
 	"github.com/zakaria-jaddad/agentv/internal/agentv"
 )
 
-// export interface NormalizedResponse<T> {
-//   success: boolean;
-//   statusCode: number;
-//   message: string;
-//   data: T;
-//   timestamp: string;
-//   path: string;
-// }
-
 type data struct {
-	AgentID   int    `json:"agentID"`
+	AgentId   int    `json:"agentId"`
 	SocketURL string `json:"socketUrl"`
 }
 
@@ -55,7 +46,7 @@ func (c *Client) Authenticate(agentv *agentv.Agentv, ctx context.Context) (*Auth
 		return nil, fmt.Errorf("marshal authentication payload: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/api/agent/auth", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/api/agents/auth", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create authentication request: %w", err)
 	}

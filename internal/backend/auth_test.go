@@ -1,0 +1,44 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/zakaria-jaddad/agentv/internal/agentv"
+)
+
+func TestAuthenticateMatchesBackendContract(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/agents/auth" {
+			t.Errorf("authentication request = %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var payload map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		if payload["token"] != "test-token" || payload["platform"] != "linux" {
+			t.Errorf("unexpected authentication payload: %v", payload)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]any{
+			"success": true, "statusCode": http.StatusCreated,
+			"data": map[string]any{"agentId": 7, "socketUrl": "http://backend/agents"},
+		})
+	}))
+	defer server.Close()
+	c := NewClient(server.URL, "test-token")
+	response, err := c.Authenticate(&agentv.Agentv{Name: "agent", Hostname: "host", OS: "linux", Architecture: "amd64"}, context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Data.AgentId != 7 || response.Data.SocketURL != "http://backend/agents" {
+		t.Fatalf("unexpected authentication response: %+v", response.Data)
+	}
+}

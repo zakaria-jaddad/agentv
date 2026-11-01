@@ -40,6 +40,9 @@ func (p *PipeLine) Run(ctx context.Context) {
 
 			// send the data to the backend with retry, return error when unexpected error, return when backend is unavailable
 			if err := p.sendWithRetry(ctx, data); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				log.Printf("unable to send data to backend: %v", err)
 			}
 		}
@@ -48,6 +51,9 @@ func (p *PipeLine) Run(ctx context.Context) {
 
 func (p *PipeLine) sendWithRetry(ctx context.Context, data bridge.EventData) error {
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		err := p.emitDataCallback(data)
 		if err == nil {
 			return nil

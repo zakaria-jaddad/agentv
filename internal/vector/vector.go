@@ -2,6 +2,7 @@ package vector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -36,40 +37,44 @@ type vectorProcess struct {
 type Vector struct {
 	Binary string       // path to the vector binary
 	Config string       // path to the vector configuration file
-	status VectorStatus // current status of the vector process. status should be one of the VectorStatus constants and guarded bu mu mutex
+	status VectorStatus // guarded by mu
 
 	mu          sync.RWMutex
 	lifecycleMu sync.Mutex
 	current     *vectorProcess
 
-	// NOTE: onStatusChange is called with the new status whenever the vector process changes state. It is called from a goroutine that monitors the vector process, so it should not block for long.
-	// WARNING: It is not safe to call this function since it lacks synchronization. If you need to call this function from multiple goroutines, you should use a mutex to synchronize access to it.
-	// onStatusChange used a placeholder to get the sender function from backend package
-	// use onStatusChangeLocked for backend interaction on the vector instance
-	onStatusChange func(status VectorStatus) error
+	statusChanges chan struct{}
+	stopGrace     time.Duration
 }
 
-func (v *Vector) onStatusChangeLocked(status VectorStatus) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err := v.onStatusChange(status); err != nil {
-		log.Printf("failed to send vector status change to backend: %v", err)
+func (v *Vector) Status() VectorStatus {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.status
+}
+
+func (v *Vector) StatusChanges() <-chan struct{} {
+	return v.statusChanges
+}
+
+// setStatusLocked coalesces notifications; the publisher always reads Status.
+// The caller must hold v.mu. No backend I/O runs on the lifecycle path.
+func (v *Vector) setStatusLocked(status VectorStatus) {
+	v.status = status
+	log.Printf("Vector status changed to: %v", status)
+	select {
+	case v.statusChanges <- struct{}{}:
+	default:
 	}
 }
 
-func (v *Vector) setStatus(status VectorStatus) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.status = status
-	log.Printf("Vector status changed to: %v", status)
-}
-
-func New(binary string, config string,
-	onStatusChangeCallback func(status VectorStatus) error) *Vector {
+func New(binary string, config string) *Vector {
 	return &Vector{
-		Binary:         binary,
-		Config:         config,
-		onStatusChange: onStatusChangeCallback,
+		Binary:        binary,
+		Config:        config,
+		status:        VectorStopped,
+		statusChanges: make(chan struct{}, 1),
+		stopGrace:     vectorStopGrace,
 	}
 }
 
@@ -100,6 +105,9 @@ func (v *Vector) startLocked(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("start vector: nil context")
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("start vector: %w", err)
+	}
 	v.mu.Lock()
 	if v.current != nil {
 		v.mu.Unlock()
@@ -108,7 +116,6 @@ func (v *Vector) startLocked(ctx context.Context) error {
 	v.mu.Unlock()
 
 	processCtx, cancel := context.WithCancel(ctx)
-	// cmd := exec.CommandContext(processCtx, v.Binary, "--config", v.Config)
 	cmd := exec.CommandContext(processCtx, v.Binary, "--config", v.Config)
 
 	cmd.Cancel = func() error {
@@ -118,7 +125,7 @@ func (v *Vector) startLocked(ctx context.Context) error {
 
 		return cmd.Process.Signal(os.Interrupt)
 	}
-	cmd.WaitDelay = vectorStopGrace + vectorStopMargin
+	cmd.WaitDelay = v.stopGrace
 
 	p := &vectorProcess{
 		cmd:    cmd,
@@ -128,6 +135,7 @@ func (v *Vector) startLocked(ctx context.Context) error {
 
 	v.mu.Lock()
 	v.current = p
+	v.setStatusLocked(VectorStarting)
 	v.mu.Unlock()
 
 	// Start the vector process
@@ -138,15 +146,16 @@ func (v *Vector) startLocked(ctx context.Context) error {
 		v.mu.Lock()
 		if v.current == p {
 			v.current = nil
+			v.setStatusLocked(VectorError)
 		}
+		close(p.done)
 		v.mu.Unlock()
-		v.setStatus(VectorError)
-		v.onStatusChangeLocked(VectorError)
 		return fmt.Errorf("start vector: %w", err)
 	}
 
-	v.setStatus(VectorRunning)
-	v.onStatusChangeLocked(VectorRunning)
+	v.mu.Lock()
+	v.setStatusLocked(VectorRunning)
+	v.mu.Unlock()
 	log.Printf("Vector started with PID: %d", cmd.Process.Pid)
 	go v.monitorProcess(ctx, p)
 	return nil
@@ -173,30 +182,24 @@ func (v *Vector) monitorProcess(parentCtx context.Context, p *vectorProcess) {
 		return
 	}
 	expectedStop := p.stopping || parentCtx.Err() != nil
-	v.mu.Unlock()
 
 	switch {
 	case waitErr != nil && !expectedStop:
 		log.Printf("Vector crashed: %v", waitErr)
-		v.setStatus(VectorCrashed)
-		v.onStatusChangeLocked(VectorCrashed)
+		v.setStatusLocked(VectorCrashed)
 	case waitErr != nil:
 		log.Printf("Vector stopped after shutdown request: %v", waitErr)
-		v.setStatus(VectorStopped)
-		v.onStatusChangeLocked(VectorStopped)
+		v.setStatusLocked(VectorStopped)
 	default:
 		log.Println("Vector exited normally")
-		v.setStatus(VectorStopped)
-		v.onStatusChangeLocked(VectorStopped)
+		v.setStatusLocked(VectorStopped)
 	}
 
-	// Do not allow a replacement until final status publication is complete.
-	v.mu.Lock()
-	if v.current == p {
-		v.current = nil
-	}
-	v.mu.Unlock()
+	// Commit terminal status and process removal atomically so a late Stop
+	// cannot overwrite the final state with "stopping".
+	v.current = nil
 	close(p.done)
+	v.mu.Unlock()
 }
 
 func (v *Vector) stopLocked() error {
@@ -207,21 +210,27 @@ func (v *Vector) stopLocked() error {
 		return nil
 	}
 	p.stopping = true
+	v.setStatusLocked(VectorStopping)
 	v.mu.Unlock()
 
-	v.setStatus(VectorStopping)
-	v.onStatusChangeLocked(VectorStopping)
 	log.Println("Stopping Vector with SIGINT")
-	p.cancel() // process cancelation
+	p.cancel()
 
-	timer := time.NewTimer(vectorStopGrace + vectorStopMargin)
+	timer := time.NewTimer(v.stopGrace + vectorStopMargin)
 	defer timer.Stop()
 
 	select {
 	case <-p.done:
 		return nil
 	case <-timer.C:
-		return fmt.Errorf("timed out waiting for Vector to exit")
+		// WaitDelay normally kills an unresponsive process first. If cleanup
+		// reaches the outer deadline, still reap it before returning.
+		killErr := p.cmd.Process.Kill()
+		if errors.Is(killErr, os.ErrProcessDone) {
+			killErr = nil
+		}
+		<-p.done
+		return errors.Join(fmt.Errorf("timed out waiting for vector to exit"), killErr)
 	}
 }
 
@@ -238,13 +247,11 @@ func (v *Vector) Restart(ctx context.Context) error {
 	if err := v.stopLocked(); err != nil {
 		return fmt.Errorf("stop Vector for restart: %w", err)
 	}
-	// No sleep now because we want to restart as quickly as possible
-	// and the stopLocked() function already waits for the process to exit.
 	return v.startLocked(ctx)
 }
 
 func (v *Vector) IsRunning() bool {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	v.mu.RLock()
+	defer v.mu.RUnlock()
 	return v.current != nil
 }

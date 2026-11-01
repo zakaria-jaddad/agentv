@@ -25,7 +25,7 @@ const (
 )
 
 type Agentv struct {
-	ID           int
+	Id           int
 	Name         string
 	Hostname     string
 	OS           string
@@ -33,8 +33,6 @@ type Agentv struct {
 
 	Version       string
 	VectorVersion string
-
-	Status ConnectionStatus
 
 	CreatedAt          time.Time
 	LastSeenAt         time.Time
@@ -45,7 +43,6 @@ type Agentv struct {
 func New(name string) *Agentv {
 	return &Agentv{
 		Name:      name,
-		Status:    ConnectionConnecting,
 		CreatedAt: time.Now(),
 	}
 }

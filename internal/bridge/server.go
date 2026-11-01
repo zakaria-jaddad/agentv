@@ -29,6 +29,7 @@ type Server struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	stopOnce sync.Once
+	stopErr  error
 }
 
 func NewServer(path string) *Server {
@@ -106,24 +107,54 @@ func (s *Server) Start(ctx context.Context) error {
 }
 
 func (s *Server) Stop() error {
-	var err error
+	return s.stop(nil)
+}
+
+// Shutdown lets existing readers deliver their remaining events before closing
+// the event channel. Cancellation bounds draining when a writer or consumer stalls.
+func (s *Server) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		return fmt.Errorf("shutdown bridge: nil context")
+	}
+	return s.stop(ctx)
+}
+
+func (s *Server) stop(drainCtx context.Context) error {
 	s.stopOnce.Do(func() {
 		log.Println("Closing unix socket")
 
-		if s.cancel != nil {
+		if drainCtx == nil && s.cancel != nil {
 			s.cancel()
 		}
 
 		if s.listener != nil {
 			if closeErr := s.listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
-				log.Printf("error closing unix socket listener: %v", closeErr)
+				s.stopErr = errors.Join(s.stopErr, closeErr)
 			}
 		}
 
-		s.wg.Wait()
+		done := make(chan struct{})
+		go func() {
+			s.wg.Wait()
+			close(done)
+		}()
+		if drainCtx != nil {
+			select {
+			case <-done:
+			case <-drainCtx.Done():
+				s.stopErr = errors.Join(s.stopErr, fmt.Errorf("drain bridge: %w", drainCtx.Err()))
+				if s.cancel != nil {
+					s.cancel()
+				}
+			}
+		}
+		<-done
+		if s.cancel != nil {
+			s.cancel()
+		}
 
 		if remErr := os.Remove(s.path); remErr != nil && !os.IsNotExist(remErr) {
-			log.Printf("remove existing unix socket: %v", remErr)
+			s.stopErr = errors.Join(s.stopErr, remErr)
 		}
 
 		close(s.event)
@@ -131,5 +162,5 @@ func (s *Server) Stop() error {
 		log.Println("Unix socket closed")
 	})
 
-	return err
+	return s.stopErr
 }

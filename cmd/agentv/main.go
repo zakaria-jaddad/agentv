@@ -37,8 +37,8 @@ func main() {
 	}
 
 	// Creating Agent Object
-	agentv := agentv.New(conf.Agent.Name)
-	err = agentv.DiscoverSystemInfo()
+	agent := agentv.New(conf.Agent.Name)
+	err = agent.DiscoverSystemInfo()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -75,23 +75,22 @@ func main() {
 
 	// TODO: Get config from the  Authentication Response
 	log.Printf("Agent starting: %s on %s (%s/%s)",
-		agentv.Name, agentv.Hostname, agentv.OS, agentv.Architecture)
+		agent.Name, agent.Hostname, agent.OS, agent.Architecture)
 	backendClient := backend.NewClient(conf.Backend.URL, conf.Token)
 	log.Printf("Authenticating with backend: %s", conf.Backend.URL)
 
-	auth, err := backendClient.AuthenticateWithRetry(agentv, ctx)
+	auth, err := backendClient.AuthenticateWithRetry(agent, ctx)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
-	log.Printf("Agent Authenticated as %d\n", auth.Data.AgentID)
+	log.Printf("Agent Authenticated as %d\n", auth.Data.AgentId)
 
-	agentv.ID = auth.Data.AgentID
+	agent.Id = auth.Data.AgentId
 
-	log.Printf("Connecting To Backend Via WebSocket: %s\n", auth.Data.SocketURL)
-	if err := backendClient.Connect(auth.Data.SocketURL, auth.Data.AgentID); err != nil {
+	log.Printf("Preparing backend connection: %s", auth.Data.SocketURL)
+	if err := backendClient.Connect(auth.Data.SocketURL, auth.Data.AgentId); err != nil {
 		log.Fatalf("%v", err)
 	}
-	log.Printf("Successfully Connected To Backend Cia WebSocket: %s\n", auth.Data.SocketURL)
 
 	log.Printf("Creating A Unix Socket: %s\n", conf.Socket)
 	bridgeServer := bridge.NewServer(conf.Socket)
@@ -102,23 +101,37 @@ func main() {
 	}
 	log.Printf("Unix Socket Listening On: %s\n", conf.Socket)
 
-	manager := manager.New(agentv, conf, backendClient, bridgeServer)
+	manager := manager.New(agent, conf, backendClient, bridgeServer)
 
-	manager.RegisterEvents()
+	if err := manager.RegisterEvents(); err != nil {
+		log.Fatalf("Register agent commands: %v", err)
+	}
+
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigChan)
 
 	// Start manager (Vector runs in background automatically)
 	if err := manager.Start(ctx); err != nil {
+		if stopErr := manager.Stop(); stopErr != nil {
+			log.Printf("Cleanup failed: %v", stopErr)
+		}
 		log.Fatalf("Failed to start manager: %v", err)
 	}
+	if err := backendClient.Open(); err != nil {
+		if stopErr := manager.Stop(); stopErr != nil {
+			log.Printf("Cleanup failed: %v", stopErr)
+		}
+		log.Fatalf("Open backend connection: %v", err)
+	}
 
-	// Wait for shutdown signal
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	<-sigChan
+	select {
+	case <-sigChan:
+	case <-manager.ShutdownRequested():
+	}
 
 	// Graceful shutdown
 	log.Println("Shutting down...")
-	cancel()
 	if err := manager.Stop(); err != nil {
 		log.Printf("Error during shutdown: %v", err)
 	}

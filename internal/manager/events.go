@@ -2,7 +2,6 @@ package manager
 
 import (
 	"log"
-	"os"
 
 	"github.com/zakaria-jaddad/agentv/internal/bridge"
 )
@@ -47,17 +46,8 @@ func (m *Manager) RegisterEvents() error {
 		return nil
 	})
 
-	// Event registration for "vector:stop"
-	m.BackendClient.RegisterEvent(bridge.AgentStop, func() error {
-
-		err := m.Stop()
-		if err != nil {
-			return err
-		}
-		log.Println("Exiting...")
-		os.Exit(0)
-		return nil
-	})
+	// Acceptance is acknowledged before main starts the shutdown sequence.
+	m.BackendClient.RegisterShutdown(m.RequestShutdown)
 
 	return nil
 }
