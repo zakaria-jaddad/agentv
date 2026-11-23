@@ -37,7 +37,6 @@ func (c *Client) Authenticate(agentv *agentv.Agentv, ctx context.Context) (*Auth
 		"hostname":     agentv.Hostname,
 		"platform":     agentv.OS,
 		"architecture": agentv.Architecture,
-		"name":         agentv.Name,
 		"token":        c.installationToken,
 	}
 

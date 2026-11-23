@@ -1,0 +1,100 @@
+sources:
+  nginx_container:
+    type: docker_logs
+    docker_host: unix:///log/docker.sock
+    include_labels: ["org.assas.agentv.log-source=container-test-nginx"]
+
+  nginx_host:
+    type: file
+    include:
+      - /log/var/log/nginx/access.log
+      - /log/var/logs/nginx/access.log
+    read_from: end
+    fingerprint:
+      strategy: device_and_inode
+
+  ssh:
+    type: file
+    include:
+      - /log/var/log/auth.log
+      - /log/var/log/secure
+      - /log/var/logs/auth.log
+      - /log/var/logs/secure
+    read_from: end
+    fingerprint:
+      strategy: device_and_inode
+
+transforms:
+  ssh_only:
+    type: filter
+    inputs: [ssh]
+    condition: >-
+      match(string!(.message), r'(^|\s)sshd(?:-session|-auth)?(?:\[\d+\])?:')
+
+  parse_nginx:
+    type: remap
+    inputs: [nginx_container, nginx_host]
+    drop_on_abort: true
+    source: |
+      is_error = .stream == "stderr"
+      parsed, err = parse_nginx_log(.message, "combined")
+      if is_error {
+        parsed, err = parse_nginx_log(.message, "error")
+      }
+      if err != null {
+        abort
+      }
+      . = merge(., parsed)
+
+      if exists(.container_id) {
+        .container = {
+          "id": del(.container_id),
+          "name": del(.container_name),
+          "image": del(.image),
+          "created_at": del(.container_created_at)
+        }
+        .source = {"type": "docker", "service": "nginx", "stream": .stream}
+      } else {
+        .container = null
+        .source = {"type": "file", "service": "nginx", "stream": .file}
+      }
+      del(.label)
+      del(.source_type)
+      del(.stream)
+      .host = {"ip": .host}
+
+      status = to_int(del(.status)) ?? 0
+      size = to_int(del(.size)) ?? 0
+      request, request_err = parse_regex(del(.request), r'^(?P<method>\w+)\s+(?P<path>\S+)\s+(?P<protocol>\S+)')
+      if request_err != null {
+        request = null
+      }
+      .http = {
+        "client": {"ip": del(.client)},
+        "request": request,
+        "response": {"status": status, "size": size},
+        "referer": del(.referer),
+        "agent": del(.agent)
+      }
+
+      .success = !is_error && status >= 200 && status < 300
+      event_type = "access"
+      category = "web"
+      if is_error || status >= 500 {
+        event_type = "server error"
+        category = "system"
+      } else if status >= 400 {
+        event_type = "client error"
+        category = "security"
+      }
+      .event = {"type": event_type, "category": category, "message": del(.message)}
+
+sinks:
+  agentv:
+    type: socket
+    mode: unix
+    inputs: [parse_nginx, ssh_only]
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited

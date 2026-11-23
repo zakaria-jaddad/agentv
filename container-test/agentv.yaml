@@ -1,0 +1,8 @@
+version: 1
+backend:
+  url: "https://backend.example"
+agent:
+  name: agentv-container-test
+vector:
+  binary: vector
+  config: /etc/agentv/vector/vector.yaml

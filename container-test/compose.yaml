@@ -1,0 +1,51 @@
+name: agentv-container-test
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    ports:
+      - "127.0.0.1:8080:80"
+    labels:
+      org.assas.agentv.log-source: container-test-nginx
+
+  agentv:
+    image: ${AGENTV_IMAGE:-ghcr.io/zakaria-jaddad/agentv:v0.0.2}
+    hostname: agentv-container-test
+    depends_on:
+      - nginx
+    command: ["-config", "/etc/agentv/agentv.yaml"]
+    environment:
+      AGENT_TOKEN: ${AGENT_TOKEN:?Export an ASSAS test installation token}
+    group_add:
+      - "${DOCKER_SOCKET_GID:?Set DOCKER_SOCKET_GID to the Docker socket group ID}"
+      - "${HOST_LOG_GID:-10001}"
+    stop_grace_period: 45s
+    volumes:
+      - type: bind
+        source: ${HOST_LOG_DIR:-/var/log}
+        target: /log/var/log
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /log/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./agentv.yaml
+        target: /etc/agentv/agentv.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./vector.yaml
+        target: /etc/agentv/vector/vector.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - agentv-state:/var/lib/agentv
+
+volumes:
+  agentv-state:

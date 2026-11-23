@@ -1,0 +1,9 @@
+services:
+  agentv:
+    volumes:
+      - type: bind
+        source: ${HOST_LOGS_DIR:-/var/logs}
+        target: /log/var/logs
+        read_only: true
+        bind:
+          create_host_path: false

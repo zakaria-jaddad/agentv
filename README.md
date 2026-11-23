@@ -16,6 +16,84 @@ AgentV runs alongside the logs it forwards. Vector reads and transforms local so
 
 The GoReleaser matrix covers Linux and macOS on amd64 and arm64. On Linux, GNU `sha256sum -c --ignore-missing checksums.txt` can verify the selected archive.
 
+### Run the Docker image
+
+The private GHCR image includes AgentV and Vector for Linux on amd64 and arm64. Use a published Git tag as the image tag, including the `v` prefix. Container images start with `v0.0.2`.
+
+Sign in with your GitHub username and a personal access token (classic) with `read:packages`. Your GitHub account also needs read access to the package. [GHCR authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+
+```sh
+VERSION=v0.0.2
+IMAGE="ghcr.io/zakaria-jaddad/agentv:$VERSION"
+printf 'GitHub username: '
+IFS= read -r GH_USER
+printf 'GitHub packages token: '
+IFS= read -rs GHCR_TOKEN
+printf '\n'
+printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GH_USER" --password-stdin
+unset GHCR_TOKEN
+docker pull "$IMAGE"
+```
+
+Save `agentv.yml` with your installation name and ASSAS backend URL. The backend URL and the Socket.IO URL it returns must both be reachable from the container. For an ASSAS backend on a Docker network, attach AgentV to that network with `--network` and use the backend's reachable service address.
+
+```yaml
+version: 1
+backend:
+  url: "https://backend.example"
+agent:
+  name: "agent-web-01"
+vector:
+  binary: "vector"
+  config: "/etc/agentv/vector.yaml"
+```
+
+Save `vector.yaml` in the same directory. This example forwards `*.log` files from the mounted logs directory. For nginx logs, use the transforms from the [nginx pipeline](conf/nginx.vector.yaml) and adapt its sources to the container's mounts. Keep the `agentv` sink.
+
+```yaml
+sources:
+  app_logs:
+    type: file
+    include: ["/logs/*.log"]
+    read_from: beginning
+sinks:
+  agentv:
+    type: socket
+    mode: unix
+    inputs: ["app_logs"]
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+```
+
+Run from the directory containing both config files. Put the logs to collect under `./logs` or replace that mount's source with your host log directory. Give container UID/GID `10001:10001` read access to the config and log files and access to traverse the log directories. The named volume preserves Vector checkpoints across restarts. Use a separate volume name for each installation.
+
+```sh
+mkdir -p logs
+printf 'ASSAS installation token: '
+IFS= read -rs AGENT_TOKEN
+printf '\n'
+export AGENT_TOKEN
+docker run --rm --name agentv --hostname agent-web-01 --stop-timeout 45 \
+  --env AGENT_TOKEN \
+  --mount "type=bind,src=$PWD/agentv.yml,dst=/etc/agentv/agentv.yml,readonly" \
+  --mount "type=bind,src=$PWD/vector.yaml,dst=/etc/agentv/vector.yaml,readonly" \
+  --mount "type=bind,src=$PWD/logs,dst=/logs,readonly" \
+  --mount "type=volume,src=agentv-state,dst=/var/lib/agentv" \
+  "$IMAGE"
+unset AGENT_TOKEN
+```
+
+The [container test stack](container-test/README.md) adds an nginx test service on port 8080 and demonstrates collecting Docker logs and host log files together.
+
+### Manage GHCR access
+
+After the first tagged image release, open **Packages → agentv → Package settings** under the repository owner's GitHub profile. Keep the repository and package **Private**. GHCR creates new packages with private visibility and the release workflow links the image to this repository. [GHCR publishing](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#pushing-container-images)
+
+- With **Inherit access from repository** selected, give teammates read access to the private AgentV repository. They inherit package access.
+- For package-only access, turn off inheritance and grant each teammate's GitHub account the **Read** role under **Manage access**. Under **Manage Actions access**, ensure this repository has **Write** or **Admin** access so future tags can publish. [GitHub package access settings](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+
 ### Backend compatibility
 
 Ask your backend administrator to register the installation and provide its base URL and unique token. AgentV appends `/api/agents/auth` to the base URL. The backend must return HTTP 201 with `data.agentId` and a reachable `data.socketUrl` for its `/agents` Socket.IO namespace. Use HTTPS for remote connections and confirm that the advertised Socket.IO URL is reachable and uses the secured transport as well.
@@ -136,4 +214,4 @@ Package tests use Go's `testing` and `httptest`, injected send callbacks, and lo
 
 `make` builds a local race enabled binary. Use `make re` to force a rebuild after edits or run `go build` directly. To extend collection for a different source, update the Vector inputs and transforms while preserving the Unix socket sink and the backend's expected event shape.
 
-The GitHub Actions Release workflow runs on pushed `v*` tags. It checks out full history, reads the Go version from `go.mod`, and runs GoReleaser, which builds with CGO disabled, archives the four target binaries, and publishes checksums and assets through GitHub Releases. The release workflow contains no separate test or lint job. Run the checks above before tagging.
+The GitHub Actions Release workflow runs on pushed `v*` tags. It checks out full history, reads the Go version from `go.mod`, and runs GoReleaser, which builds with CGO disabled, archives the four target binaries, and publishes checksums and assets through GitHub Releases. After GoReleaser succeeds, the container job checks out the same commit and publishes `ghcr.io/zakaria-jaddad/agentv:<tag>` with `GITHUB_TOKEN`. For Git tags with SemVer build metadata, the image tag uses `_` in place of `+`. Run the checks above before tagging.

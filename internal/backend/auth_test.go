@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,8 +23,14 @@ func TestAuthenticateMatchesBackendContract(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
 		}
-		if payload["token"] != "test-token" || payload["platform"] != "linux" {
-			t.Errorf("unexpected authentication payload: %v", payload)
+		want := map[string]string{
+			"token":        "test-token",
+			"hostname":     "host",
+			"platform":     "linux",
+			"architecture": "amd64",
+		}
+		if !maps.Equal(payload, want) {
+			t.Errorf("authentication payload = %v, want %v", payload, want)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
