@@ -1,8 +1,5 @@
 # MariaDB Server Audit CSV. The audit file must use native plugin formatting.
 sources:
-  mariadb_docker:
-    type: docker_logs
-    include_containers: ["mariadb"]
   mariadb_files:
     type: file
     include: ["/host/logs/mariadb/server_audit.log"]
@@ -11,12 +8,10 @@ sources:
 transforms:
   mariadb_event:
     type: remap
-    inputs: [mariadb_files, mariadb_docker]
+    inputs: [mariadb_files]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
       # The object column may contain a comma-delimited, quoted query.
@@ -30,18 +25,12 @@ transforms:
       native.operation = fields.operation
       native.retcode = retcode
 
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_sourceType = if docker { "docker" } else { "file" }
-      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
         "timestamp": parse_timestamp(fields.time, format: "%Y%m%d %H:%M:%S", timezone: "UTC") ?? null,
         "message": raw,
         "service": "mariadb",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
         "type": "database",
         "category": "security",
         "success": retcode == 0,

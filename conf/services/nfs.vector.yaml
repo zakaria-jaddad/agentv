@@ -1,8 +1,5 @@
 # rpc.mountd decisions reported by the daemon journal.
 sources:
-  nfs_docker:
-    type: docker_logs
-    include_containers: ["nfs"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -13,31 +10,23 @@ sources:
 transforms:
   nfs_event:
     type: remap
-    inputs: [host_journal, nfs_docker]
+    inputs: [host_journal]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
-      if !docker && !(._SYSTEMD_UNIT == "nfs-mountd.service" || includes(["rpc.mountd", "mountd"], (string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? ""))) { abort }
+      if !(._SYSTEMD_UNIT == "nfs-mountd.service" || includes(["rpc.mountd", "mountd"], (string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? ""))) { abort }
 
 
       outcome = if contains(raw, "refused mount request") { false } else if contains(raw, "authenticated mount request") { true } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_sourceType = if docker { "docker" } else { "journald" }
-      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "nfs",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
         "type": "mount",
         "category": "security",
         "success": outcome,

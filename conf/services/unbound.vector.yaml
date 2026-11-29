@@ -1,8 +1,5 @@
 # Unbound validator diagnostics in the configured log file.
 sources:
-  unbound_docker:
-    type: docker_logs
-    include_containers: ["unbound"]
   unbound_files:
     type: file
     include: ["/host/logs/unbound/unbound.log"]
@@ -11,30 +8,21 @@ sources:
 transforms:
   unbound_event:
     type: remap
-    inputs: [unbound_files, unbound_docker]
+    inputs: [unbound_files]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
 
 
       outcome = if contains(raw, "validation failure <") { false } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_timestamp = if docker { transport.timestamp } else { null }
-      event_sourceType = if docker { "docker" } else { "file" }
-      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
-        "timestamp": event_timestamp,
+        "timestamp": null,
         "message": raw,
         "service": "unbound",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
         "type": "dns",
         "category": "security",
         "success": outcome,

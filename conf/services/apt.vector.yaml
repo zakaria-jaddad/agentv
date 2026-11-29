@@ -1,8 +1,5 @@
 # APT command stderr captured to its own file in the C locale.
 sources:
-  apt_docker:
-    type: docker_logs
-    include_containers: ["apt"]
   apt_files:
     type: file
     include: ["/host/logs/apt/diagnostics.log"]
@@ -11,30 +8,21 @@ sources:
 transforms:
   apt_event:
     type: remap
-    inputs: [apt_files, apt_docker]
+    inputs: [apt_files]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
 
 
       outcome = if starts_with(raw, "E: ") { false } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_timestamp = if docker { transport.timestamp } else { null }
-      event_sourceType = if docker { "docker" } else { "file" }
-      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
-        "timestamp": event_timestamp,
+        "timestamp": null,
         "message": raw,
         "service": "apt",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
         "type": "package_verification",
         "category": "security",
         "success": outcome,

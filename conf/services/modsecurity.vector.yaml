@@ -1,8 +1,5 @@
 # ModSecurity 2 connector diagnostics or complete audit message exports.
 sources:
-  modsecurity_docker:
-    type: docker_logs
-    include_containers: ["modsecurity"]
   modsecurity_files:
     type: file
     include: ["/host/logs/modsecurity/modsec-audit.log", "/host/logs/modsecurity/interventions.log"]
@@ -11,31 +8,22 @@ sources:
 transforms:
   modsecurity_event:
     type: remap
-    inputs: [modsecurity_files, modsecurity_docker]
+    inputs: [modsecurity_files]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
       if !contains(raw, "ModSecurity:") && !starts_with(raw, "Message:") { abort }
 
 
       outcome = if contains(raw, "Access denied") { false } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_timestamp = if docker { transport.timestamp } else { null }
-      event_sourceType = if docker { "docker" } else { "file" }
-      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
-        "timestamp": event_timestamp,
+        "timestamp": null,
         "message": raw,
         "service": "modsecurity",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
         "type": "http_security",
         "category": "security",
         "success": outcome,

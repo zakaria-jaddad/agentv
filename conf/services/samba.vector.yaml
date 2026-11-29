@@ -1,8 +1,5 @@
 # Samba auth_json_audit, including records with a syslog prefix.
 sources:
-  samba_docker:
-    type: docker_logs
-    include_containers: ["samba"]
   samba_files:
     type: file
     include: ["/host/logs/samba/auth-audit.log"]
@@ -11,12 +8,10 @@ sources:
 transforms:
   samba_event:
     type: remap
-    inputs: [samba_files, samba_docker]
+    inputs: [samba_files]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
       record, err = parse_json(raw)
@@ -28,18 +23,12 @@ transforms:
       if native.type != "Authentication" { abort }
 
       outcome = if is_string(native.Authentication.status) { native.Authentication.status == "NT_STATUS_OK" } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_sourceType = if docker { "docker" } else { "file" }
-      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
         "timestamp": native.timestamp,
         "message": raw,
         "service": "samba",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
         "type": "authentication",
         "category": "security",
         "success": outcome,

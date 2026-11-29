@@ -1,8 +1,5 @@
 # Traefik JSON access logs with origin and downstream numeric status.
 sources:
-  traefik_docker:
-    type: docker_logs
-    include_containers: ["traefik"]
   traefik_files:
     type: file
     include: ["/host/logs/traefik/access.jsonl"]
@@ -11,30 +8,22 @@ sources:
 transforms:
   traefik_event:
     type: remap
-    inputs: [traefik_files, traefik_docker]
+    inputs: [traefik_files]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
       native = object!(parse_json!(raw))
 
 
       outcome = if is_integer(native.DownstreamStatus) { (to_int(native.DownstreamStatus) ?? 0) >= 200 && (to_int(native.DownstreamStatus) ?? 0) < 300 } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_sourceType = if docker { "docker" } else { "file" }
-      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
         "timestamp": native.StartUTC,
         "message": raw,
         "service": "traefik",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
         "type": "http",
         "category": "web",
         "success": outcome,

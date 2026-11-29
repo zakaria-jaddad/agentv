@@ -1,8 +1,5 @@
 # Cronie daemon and crontab journal records.
 sources:
-  cron_docker:
-    type: docker_logs
-    include_containers: ["cron"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -13,33 +10,24 @@ sources:
 transforms:
   cron_event:
     type: remap
-    inputs: [host_journal, cron_docker]
+    inputs: [host_journal]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
-      if docker && starts_with(string!(.message), "pam_") { abort }
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
-      if !docker && !(includes(["cron", "crond", "crontab", "CRON", "CROND"], (string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) && !starts_with(raw, "pam_")) { abort }
+      if !(includes(["cron", "crond", "crontab", "CRON", "CROND"], (string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) && !starts_with(raw, "pam_")) { abort }
       cron = parse_regex(raw, r'^\((?P<user>[^)]+)\)\s+(?P<action>[A-Z ]+)\s+\((?P<detail>.*)\)') ?? {}
       native.cron = cron
 
       outcome = if match(raw, r'BAD FILE MODE|WRONG FILE OWNER|crontab command not allowed') { false } else if contains(raw, " REPLACE ") { true } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_sourceType = if docker { "docker" } else { "journald" }
-      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "cron",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
         "type": "scheduled_task",
         "category": "system",
         "success": outcome,

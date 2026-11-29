@@ -1,8 +1,5 @@
 # Apache HTTPD ErrorLog, preserving diagnostic IDs.
 sources:
-  apache_docker:
-    type: docker_logs
-    include_containers: ["apache"]
   apache_files:
     type: file
     include: ["/host/logs/apache/error.log", "/host/logs/apache/error_log"]
@@ -11,31 +8,22 @@ sources:
 transforms:
   apache_event:
     type: remap
-    inputs: [apache_files, apache_docker]
+    inputs: [apache_files]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
       fields = parse_regex(raw, r'\b(?P<id>AH\d+):') ?? {}
       native.diagnostic_id = fields.id
 
       outcome = if match(raw, r'AH(?:01630|01797|01617):') { false } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_timestamp = if docker { transport.timestamp } else { null }
-      event_sourceType = if docker { "docker" } else { "file" }
-      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
-        "timestamp": event_timestamp,
+        "timestamp": null,
         "message": raw,
         "service": "apache",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
         "type": "http_security",
         "category": "security",
         "success": outcome,

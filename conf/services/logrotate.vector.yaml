@@ -1,8 +1,5 @@
 # logrotate operation diagnostics in the host journal.
 sources:
-  logrotate_docker:
-    type: docker_logs
-    include_containers: ["logrotate"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -13,31 +10,23 @@ sources:
 transforms:
   logrotate_event:
     type: remap
-    inputs: [host_journal, logrotate_docker]
+    inputs: [host_journal]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
-      if !docker && !(._SYSTEMD_UNIT == "logrotate.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "logrotate") { abort }
+      if !(._SYSTEMD_UNIT == "logrotate.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "logrotate") { abort }
 
 
       outcome = if match(raw, r'(?i)error|insecure permissions') { false } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_sourceType = if docker { "docker" } else { "journald" }
-      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "logrotate",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
         "type": "log_rotation",
         "category": "system",
         "success": outcome,

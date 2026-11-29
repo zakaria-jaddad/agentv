@@ -1,8 +1,5 @@
 # OpenSSH daemon journal; route native PAM module messages separately.
 sources:
-  sshd_docker:
-    type: docker_logs
-    include_containers: ["sshd"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -13,34 +10,25 @@ sources:
 transforms:
   sshd_event:
     type: remap
-    inputs: [host_journal, sshd_docker]
+    inputs: [host_journal]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
-      if docker && starts_with(string!(.message), "pam_") { abort }
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
-      if !docker && !(includes(["sshd", "sshd-auth", "sshd-session"], (string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) && !starts_with(raw, "pam_")) { abort }
+      if !(includes(["sshd", "sshd-auth", "sshd-session"], (string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) && !starts_with(raw, "pam_")) { abort }
       client = parse_regex(raw, r'\bfrom (?P<ip>[\da-fA-F:.]+) port \d+') ?? {}
       actor = parse_regex(raw, r'\b(?:for (?:invalid user )?|Invalid user )(?P<user>\S+)(?: from |$)') ?? {}
       native.username = actor.user
 
       outcome = if starts_with(raw, "Accepted ") { true } else if match(raw, r'(?i)^(?:Failed |Invalid user |maximum authentication attempts exceeded|Authentication key .* revoked by file)|not allowed because') { false } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_sourceType = if docker { "docker" } else { "journald" }
-      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "sshd",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
         "type": "authentication",
         "category": "security",
         "success": outcome,

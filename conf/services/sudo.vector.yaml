@@ -1,9 +1,5 @@
-# Docker input expects journalctl JSON records with native journal fields.
 # sudo journal entries identified by process or an identifier on records without process metadata.
 sources:
-  sudo_docker:
-    type: docker_logs
-    include_containers: ["sudo"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -14,18 +10,10 @@ sources:
 transforms:
   sudo_event:
     type: remap
-    inputs: [host_journal, sudo_docker]
+    inputs: [host_journal]
     drop_on_abort: true
     drop_on_error: true
     source: |
-      docker = .source_type == "docker_logs" || exists(.container_id)
-      transport = .
-      if docker {
-        entry = object!(parse_json!(string!(.message)))
-        . = entry
-        .message = string!(entry.MESSAGE)
-        .timestamp = transport.timestamp
-      }
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
@@ -38,18 +26,12 @@ transforms:
       native.command = command.command
 
       outcome = if match(raw, r'(?i)user not in sudoers|user not authorized on host|command not allowed|incorrect password attempt') { false } else if is_string(command.command) && contains(raw, "TTY=") && contains(raw, "PWD=") && contains(raw, "USER=") { true } else { null }
-      if docker {
-        native.container_id = transport.container_id
-        native.container_name = transport.container_name
-      }
-      event_sourceType = if docker { "docker" } else { "journald" }
-      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "sudo",
-        "sourceType": event_sourceType,
-        "stream": event_stream,
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
         "type": "privilege",
         "category": "security",
         "success": outcome,
