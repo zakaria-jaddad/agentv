@@ -1,5 +1,8 @@
 # Caddy runtime JSON including admin API request errors.
 sources:
+  caddy_docker:
+    type: docker_logs
+    include_containers: ["caddy"]
   caddy_files:
     type: file
     include: ["/host/logs/caddy/runtime.jsonl"]
@@ -8,10 +11,12 @@ sources:
 transforms:
   caddy_event:
     type: remap
-    inputs: [caddy_files]
+    inputs: [caddy_files, caddy_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
       raw = string!(.message)
       native = .
       native = object!(parse_json!(raw))
@@ -23,12 +28,18 @@ transforms:
         from_unix_timestamp(micros, unit: "microseconds") ?? null
       } else { null }
       outcome = if is_integer(native.status_code) { (to_int(native.status_code) ?? 500) < 400 } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_sourceType = if docker { "docker" } else { "file" }
+      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
         "timestamp": time,
         "message": string(native.msg) ?? raw,
         "service": "caddy",
-        "sourceType": "file",
-        "stream": string(.file) ?? "file",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
         "type": "http_security",
         "category": "web",
         "success": outcome,

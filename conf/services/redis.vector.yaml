@@ -1,5 +1,8 @@
 # NDJSON export from a Redis ACL LOG poller.
 sources:
+  redis_docker:
+    type: docker_logs
+    include_containers: ["redis"]
   redis_files:
     type: file
     include: ["/host/logs/redis/acl.ndjson"]
@@ -8,24 +11,39 @@ sources:
 transforms:
   redis_event:
     type: remap
-    inputs: [redis_files]
+    inputs: [redis_files, redis_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
       raw = string!(.message)
       native = .
-      native = object!(parse_json!(raw))
+      if docker {
+        native = object(parse_json(raw) ?? null) ?? {}
+      } else {
+        native = object!(parse_json!(raw))
+      }
 
 
       outcome = if includes(["auth", "command", "key", "channel"], native.reason) { false } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_timestamp = if docker && native.timestamp == null { transport.timestamp } else { native.timestamp }
+      event_sourceType = if docker { "docker" } else { "file" }
+      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
+      event_type = if docker && !exists(native.reason) { "runtime" } else { "authorization" }
+      event_category = if docker && !exists(native.reason) { "system" } else { "security" }
       . = {
-        "timestamp": native.timestamp,
+        "timestamp": event_timestamp,
         "message": raw,
         "service": "redis",
-        "sourceType": "file",
-        "stream": string(.file) ?? "file",
-        "type": "authorization",
-        "category": "security",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
+        "type": event_type,
+        "category": event_category,
         "success": outcome,
         "clientIp": null,
         "hostIp": null,

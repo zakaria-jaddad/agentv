@@ -1,5 +1,8 @@
 # NDJSON export from a MySQL Enterprise Audit JSON array reader.
 sources:
+  mysql_docker:
+    type: docker_logs
+    include_containers: ["mysql"]
   mysql_files:
     type: file
     include: ["/host/logs/mysql/audit.ndjson"]
@@ -8,22 +11,30 @@ sources:
 transforms:
   mysql_event:
     type: remap
-    inputs: [mysql_files]
+    inputs: [mysql_files, mysql_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
       raw = string!(.message)
       native = .
       native = object!(parse_json!(raw))
 
 
       outcome = if is_integer(native.connection_data.status) { native.connection_data.status == 0 } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_sourceType = if docker { "docker" } else { "file" }
+      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
         "timestamp": parse_timestamp(native.timestamp, format: "%Y-%m-%d %H:%M:%S", timezone: "UTC") ?? parse_timestamp(native.timestamp, format: "%+") ?? null,
         "message": raw,
         "service": "mysql",
-        "sourceType": "file",
-        "stream": string(.file) ?? "file",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
         "type": "database",
         "category": "security",
         "success": outcome,

@@ -1,5 +1,8 @@
 # rsyslogd internal diagnostics in journald.
 sources:
+  syslog_docker:
+    type: docker_logs
+    include_containers: ["syslog"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -10,23 +13,31 @@ sources:
 transforms:
   syslog_event:
     type: remap
-    inputs: [host_journal]
+    inputs: [host_journal, syslog_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
-      if !(((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "rsyslogd") { abort }
+      if !docker && !(((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "rsyslogd") { abort }
 
 
       outcome = if contains(raw, "suspended") { false } else if contains(raw, "resumed") { true } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_sourceType = if docker { "docker" } else { "journald" }
+      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "syslog",
-        "sourceType": "journald",
-        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
         "type": "log_forwarding",
         "category": "system",
         "success": outcome,

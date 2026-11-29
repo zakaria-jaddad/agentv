@@ -1,5 +1,8 @@
 # OpenVPN daemon journal from an OpenVPN process or named instance.
 sources:
+  openvpn_docker:
+    type: docker_logs
+    include_containers: ["openvpn"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -10,23 +13,31 @@ sources:
 transforms:
   openvpn_event:
     type: remap
-    inputs: [host_journal]
+    inputs: [host_journal, openvpn_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
-      if !(((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "openvpn" || match(string(._SYSTEMD_UNIT) ?? "", r'^openvpn(?:[-@].*)?\.service$')) { abort }
+      if !docker && !(((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "openvpn" || match(string(._SYSTEMD_UNIT) ?? "", r'^openvpn(?:[-@].*)?\.service$')) { abort }
 
 
       outcome = if match(raw, r'VERIFY ERROR|incoming packet authentication failed|AUTH_FAILED') { false } else if contains(raw, "Initialization Sequence Completed") { true } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_sourceType = if docker { "docker" } else { "journald" }
+      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "openvpn",
-        "sourceType": "journald",
-        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
         "type": "vpn",
         "category": "security",
         "success": outcome,

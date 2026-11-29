@@ -1,5 +1,9 @@
+# Docker input expects journalctl JSON records with native journal fields.
 # Polkit interactive authorization decisions.
 sources:
+  polkit_docker:
+    type: docker_logs
+    include_containers: ["polkit"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -10,10 +14,18 @@ sources:
 transforms:
   polkit_event:
     type: remap
-    inputs: [host_journal]
+    inputs: [host_journal, polkit_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
+      if docker {
+        entry = object!(parse_json!(string!(.message)))
+        . = entry
+        .message = string!(entry.MESSAGE)
+        .timestamp = transport.timestamp
+      }
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
@@ -21,12 +33,18 @@ transforms:
 
 
       outcome = if contains(raw, "FAILED to authenticate") { false } else if contains(raw, "successfully authenticated") { true } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_sourceType = if docker { "docker" } else { "journald" }
+      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "polkit",
-        "sourceType": "journald",
-        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
         "type": "authorization",
         "category": "security",
         "success": outcome,

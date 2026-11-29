@@ -1,5 +1,8 @@
 # PostgreSQL JSON logging collector output.
 sources:
+  postgresql_docker:
+    type: docker_logs
+    include_containers: ["postgresql"]
   postgresql_files:
     type: file
     include: ["/host/logs/postgresql/*.json"]
@@ -8,22 +11,30 @@ sources:
 transforms:
   postgresql_event:
     type: remap
-    inputs: [postgresql_files]
+    inputs: [postgresql_files, postgresql_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
       raw = string!(.message)
       native = .
       native = object!(parse_json!(raw))
 
 
       outcome = if includes(["ERROR", "FATAL", "PANIC"], native.error_severity) || match(string(native.state_code) ?? "", r'^(?:28|42501)') { false } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_sourceType = if docker { "docker" } else { "file" }
+      event_stream = if docker { transport.stream } else { string(.file) ?? "file" }
       . = {
         "timestamp": parse_timestamp(native.timestamp, format: "%Y-%m-%d %H:%M:%S%.f %Z") ?? parse_timestamp(native.timestamp, format: "%+") ?? null,
         "message": string(native.message) ?? raw,
         "service": "postgresql",
-        "sourceType": "file",
-        "stream": string(.file) ?? "file",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
         "type": "database",
         "category": "security",
         "success": outcome,

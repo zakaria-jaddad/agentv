@@ -1,5 +1,8 @@
 # NetworkManager internal audit messages from the daemon journal.
 sources:
+  networkmanager_docker:
+    type: docker_logs
+    include_containers: ["networkmanager"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -10,26 +13,34 @@ sources:
 transforms:
   networkmanager_event:
     type: remap
-    inputs: [host_journal]
+    inputs: [host_journal, networkmanager_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
-      if !(._SYSTEMD_UNIT == "NetworkManager.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "NetworkManager") { abort }
+      if !docker && !(._SYSTEMD_UNIT == "NetworkManager.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "NetworkManager") { abort }
       fields = parse_regex(raw, r'\bop="(?P<name>[^"]+)"') ?? {}
       native.operation = fields.name
       fields = parse_regex(raw, r'\bresult="(?P<value>[^"]+)"') ?? {}
       native.result = fields.value
 
       outcome = if native.result == "success" { true } else if native.result == "fail" { false } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_sourceType = if docker { "docker" } else { "journald" }
+      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": raw,
         "service": "networkmanager",
-        "sourceType": "journald",
-        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
         "type": "network_configuration",
         "category": "security",
         "success": outcome,

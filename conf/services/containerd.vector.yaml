@@ -1,5 +1,8 @@
 # containerd daemon journal, using JSON-formatted daemon messages.
 sources:
+  containerd_docker:
+    type: docker_logs
+    include_containers: ["containerd"]
   host_journal:
     type: journald
     journal_directory: /host/journal
@@ -10,24 +13,32 @@ sources:
 transforms:
   containerd_event:
     type: remap
-    inputs: [host_journal]
+    inputs: [host_journal, containerd_docker]
     drop_on_abort: true
     drop_on_error: true
     source: |
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      transport = .
       raw = string!(.message)
       native = .
       native.MESSAGE = raw
-      if !(._SYSTEMD_UNIT == "containerd.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "containerd") { abort }
+      if !docker && !(._SYSTEMD_UNIT == "containerd.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "containerd") { abort }
       native = object!(parse_json!(raw))
       native.journal = .
 
       outcome = if native.level == "error" || native.msg == "failed to load plugin" { false } else { null }
+      if docker {
+        native.container_id = transport.container_id
+        native.container_name = transport.container_name
+      }
+      event_sourceType = if docker { "docker" } else { "journald" }
+      event_stream = if docker { transport.stream } else { string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal" }
       . = {
         "timestamp": .timestamp,
         "message": string(native.msg) ?? raw,
         "service": "containerd",
-        "sourceType": "journald",
-        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "sourceType": event_sourceType,
+        "stream": event_stream,
         "type": "container_runtime",
         "category": "system",
         "success": outcome,
