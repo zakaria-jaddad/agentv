@@ -1,0 +1,34 @@
+# Traefik JSON access logs with origin and downstream numeric status.
+sources:
+  traefik_files:
+    type: file
+    include: ["/host/logs/traefik/access.jsonl"]
+    read_from: beginning
+
+transforms:
+  traefik_event:
+    type: remap
+    inputs: [traefik_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native = object!(parse_json!(raw))
+
+
+      outcome = if is_integer(native.DownstreamStatus) { (to_int(native.DownstreamStatus) ?? 0) >= 200 && (to_int(native.DownstreamStatus) ?? 0) < 300 } else { null }
+      . = {
+        "timestamp": native.StartUTC,
+        "message": raw,
+        "service": "traefik",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "http",
+        "category": "web",
+        "success": outcome,
+        "clientIp": native.ClientHost,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

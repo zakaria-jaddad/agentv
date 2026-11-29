@@ -1,0 +1,34 @@
+# ModSecurity 2 connector diagnostics or complete audit message exports.
+sources:
+  modsecurity_files:
+    type: file
+    include: ["/host/logs/modsecurity/modsec-audit.log", "/host/logs/modsecurity/interventions.log"]
+    read_from: beginning
+
+transforms:
+  modsecurity_event:
+    type: remap
+    inputs: [modsecurity_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      if !contains(raw, "ModSecurity:") && !starts_with(raw, "Message:") { abort }
+
+
+      outcome = if contains(raw, "Access denied") { false } else { null }
+      . = {
+        "timestamp": null,
+        "message": raw,
+        "service": "modsecurity",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "http_security",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

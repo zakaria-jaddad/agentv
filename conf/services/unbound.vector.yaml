@@ -1,0 +1,33 @@
+# Unbound validator diagnostics in the configured log file.
+sources:
+  unbound_files:
+    type: file
+    include: ["/host/logs/unbound/unbound.log"]
+    read_from: beginning
+
+transforms:
+  unbound_event:
+    type: remap
+    inputs: [unbound_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+
+
+      outcome = if contains(raw, "validation failure <") { false } else { null }
+      . = {
+        "timestamp": null,
+        "message": raw,
+        "service": "unbound",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "dns",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

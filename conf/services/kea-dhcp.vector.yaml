@@ -1,0 +1,34 @@
+# Kea DHCPv4 diagnostics retaining their native message IDs.
+sources:
+  kea_dhcp_files:
+    type: file
+    include: ["/host/logs/kea-dhcp/kea-dhcp4.log"]
+    read_from: beginning
+
+transforms:
+  kea_dhcp_event:
+    type: remap
+    inputs: [kea_dhcp_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      fields = parse_regex(raw, r'\b(?P<id>DHCP4_[A-Z_]+)\b') ?? {}
+      native.message_id = fields.id
+
+      outcome = if contains(raw, "DHCP4_DECLINE_LEASE_MISMATCH ") { false } else if contains(raw, "DHCP4_DECLINE_LEASE ") { true } else { null }
+      . = {
+        "timestamp": null,
+        "message": raw,
+        "service": "kea-dhcp",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "dhcp",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

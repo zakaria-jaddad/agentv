@@ -1,0 +1,34 @@
+# PostgreSQL JSON logging collector output.
+sources:
+  postgresql_files:
+    type: file
+    include: ["/host/logs/postgresql/*.json"]
+    read_from: beginning
+
+transforms:
+  postgresql_event:
+    type: remap
+    inputs: [postgresql_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native = object!(parse_json!(raw))
+
+
+      outcome = if includes(["ERROR", "FATAL", "PANIC"], native.error_severity) || match(string(native.state_code) ?? "", r'^(?:28|42501)') { false } else { null }
+      . = {
+        "timestamp": parse_timestamp(native.timestamp, format: "%Y-%m-%d %H:%M:%S%.f %Z") ?? parse_timestamp(native.timestamp, format: "%+") ?? null,
+        "message": string(native.message) ?? raw,
+        "service": "postgresql",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "database",
+        "category": "security",
+        "success": outcome,
+        "clientIp": native.remote_host,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

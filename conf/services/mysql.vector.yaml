@@ -1,0 +1,34 @@
+# NDJSON export from a MySQL Enterprise Audit JSON array reader.
+sources:
+  mysql_files:
+    type: file
+    include: ["/host/logs/mysql/audit.ndjson"]
+    read_from: beginning
+
+transforms:
+  mysql_event:
+    type: remap
+    inputs: [mysql_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native = object!(parse_json!(raw))
+
+
+      outcome = if is_integer(native.connection_data.status) { native.connection_data.status == 0 } else { null }
+      . = {
+        "timestamp": parse_timestamp(native.timestamp, format: "%Y-%m-%d %H:%M:%S", timezone: "UTC") ?? parse_timestamp(native.timestamp, format: "%+") ?? null,
+        "message": raw,
+        "service": "mysql",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "database",
+        "category": "security",
+        "success": outcome,
+        "clientIp": native.login.ip,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

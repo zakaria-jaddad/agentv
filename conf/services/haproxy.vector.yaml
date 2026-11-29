@@ -1,0 +1,34 @@
+# HAProxy JSON export containing status (%ST) and termination_state (%tsc).
+sources:
+  haproxy_files:
+    type: file
+    include: ["/host/logs/haproxy/access.jsonl"]
+    read_from: beginning
+
+transforms:
+  haproxy_event:
+    type: remap
+    inputs: [haproxy_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native = object!(parse_json!(raw))
+
+
+      outcome = if is_integer(native.status) { (to_int(native.status) ?? 0) >= 200 && (to_int(native.status) ?? 0) < 300 } else { null }
+      . = {
+        "timestamp": native.timestamp,
+        "message": raw,
+        "service": "haproxy",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "http",
+        "category": "web",
+        "success": outcome,
+        "clientIp": native.client_ip,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

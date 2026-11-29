@@ -1,0 +1,38 @@
+# UFW packet decisions from the kernel journal.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  ufw_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(._TRANSPORT == "kernel" && match(raw, r'\[UFW (?:LIMIT BLOCK|BLOCK|ALLOW|AUDIT)\]')) { abort }
+      fields = parse_regex(raw, r'\bSRC=(?P<client>\S+)\s+DST=(?P<destination>\S+)') ?? {}
+      native.packet = fields
+
+      outcome = if match(raw, r'\[UFW (?:LIMIT BLOCK|BLOCK)\]') { false } else if contains(raw, "[UFW ALLOW]") { true } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "ufw",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "firewall",
+        "category": "security",
+        "success": outcome,
+        "clientIp": fields.client,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

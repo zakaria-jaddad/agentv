@@ -1,0 +1,39 @@
+# Legacy xtables configuration records in the Linux Audit stream.
+sources:
+  linux_audit:
+    type: file
+    include: [/host/logs/audit/audit.log]
+    read_from: beginning
+
+transforms:
+  iptables_event:
+    type: remap
+    inputs: [linux_audit]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      if !(starts_with(raw, "type=NETFILTER_CFG ") && contains(raw, " op=xt_")) { abort }
+      fields = parse_regex(raw, r'^type=(?P<type>\w+) msg=audit\((?P<epoch>\d+(?:\.\d+)?):(?P<serial>\d+)\)') ?? {}
+      native.audit = fields
+      epoch, err = to_float(fields.epoch)
+      audit_time = if fields.epoch != null && err == null {
+        millis = to_int(epoch * 1000.0)
+        from_unix_timestamp(millis, unit: "milliseconds") ?? null
+      } else { null }
+
+      . = {
+        "timestamp": audit_time,
+        "message": raw,
+        "service": "iptables",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "firewall_configuration",
+        "category": "security",
+        "success": true,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

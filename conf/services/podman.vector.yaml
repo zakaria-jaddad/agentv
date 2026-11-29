@@ -1,0 +1,37 @@
+# Podman native journal events, including rootless producer journals when mounted.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  podman_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(is_string(.PODMAN_EVENT) && is_string(.PODMAN_TYPE)) { abort }
+
+
+      outcome = if .PODMAN_EVENT == "restore" && .PODMAN_TYPE == "container" { true } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "podman",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "container_runtime",
+        "category": "system",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

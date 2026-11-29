@@ -1,0 +1,34 @@
+# NDJSON export from a Redis ACL LOG poller.
+sources:
+  redis_files:
+    type: file
+    include: ["/host/logs/redis/acl.ndjson"]
+    read_from: beginning
+
+transforms:
+  redis_event:
+    type: remap
+    inputs: [redis_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native = object!(parse_json!(raw))
+
+
+      outcome = if includes(["auth", "command", "key", "channel"], native.reason) { false } else { null }
+      . = {
+        "timestamp": native.timestamp,
+        "message": raw,
+        "service": "redis",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "authorization",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

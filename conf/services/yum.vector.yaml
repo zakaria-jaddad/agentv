@@ -1,0 +1,33 @@
+# Legacy Yum 3 diagnostics captured from stderr in the C locale.
+sources:
+  yum_files:
+    type: file
+    include: ["/host/logs/yum/diagnostics.log"]
+    read_from: beginning
+
+transforms:
+  yum_event:
+    type: remap
+    inputs: [yum_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+
+
+      outcome = if match(raw, r'Public key for .* is not trusted') { false } else { null }
+      . = {
+        "timestamp": null,
+        "message": raw,
+        "service": "yum",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "package_verification",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

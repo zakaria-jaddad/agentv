@@ -1,0 +1,33 @@
+# DNF 4 CLI logs or a dedicated diagnostic export.
+sources:
+  dnf_files:
+    type: file
+    include: ["/host/logs/dnf/dnf.log"]
+    read_from: beginning
+
+transforms:
+  dnf_event:
+    type: remap
+    inputs: [dnf_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+
+
+      outcome = if contains(raw, "GPG check FAILED") { false } else { null }
+      . = {
+        "timestamp": null,
+        "message": raw,
+        "service": "dnf",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "package_verification",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

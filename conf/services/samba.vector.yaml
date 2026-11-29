@@ -1,0 +1,39 @@
+# Samba auth_json_audit, including records with a syslog prefix.
+sources:
+  samba_files:
+    type: file
+    include: ["/host/logs/samba/auth-audit.log"]
+    read_from: beginning
+
+transforms:
+  samba_event:
+    type: remap
+    inputs: [samba_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      record, err = parse_json(raw)
+      if err != null {
+        payload = parse_regex!(raw, r'(?P<json>\{.*\})\s*$')
+        record = parse_json!(payload.json)
+      }
+      native = object!(record)
+      if native.type != "Authentication" { abort }
+
+      outcome = if is_string(native.Authentication.status) { native.Authentication.status == "NT_STATUS_OK" } else { null }
+      . = {
+        "timestamp": native.timestamp,
+        "message": raw,
+        "service": "samba",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "authentication",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

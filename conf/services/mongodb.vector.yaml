@@ -1,0 +1,34 @@
+# Native MongoDB Enterprise audit JSON records.
+sources:
+  mongodb_files:
+    type: file
+    include: ["/host/logs/mongodb/audit.json"]
+    read_from: beginning
+
+transforms:
+  mongodb_event:
+    type: remap
+    inputs: [mongodb_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native = object!(parse_json!(raw))
+
+
+      outcome = if is_integer(native.result) { native.result == 0 } else { null }
+      . = {
+        "timestamp": native.ts."$date",
+        "message": raw,
+        "service": "mongodb",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "database",
+        "category": "security",
+        "success": outcome,
+        "clientIp": native.remote.ip,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

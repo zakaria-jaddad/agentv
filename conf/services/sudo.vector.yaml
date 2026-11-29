@@ -1,0 +1,42 @@
+# sudo journal entries identified by process or an identifier on records without process metadata.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  sudo_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(._COMM == "sudo" || (._COMM == null && .SYSLOG_IDENTIFIER == "sudo")) { abort }
+      actor = parse_regex(raw, r'^\s*(?P<user>[^ :]+)\s*:') ?? {}
+      target = parse_regex(raw, r'\bUSER=(?P<user>[^;]+)') ?? {}
+      command = parse_regex(raw, r'\bCOMMAND=(?P<command>.+)$') ?? {}
+      native.username = actor.user
+      native.target_user = if is_string(target.user) { strip_whitespace(string!(target.user)) } else { null }
+      native.command = command.command
+
+      outcome = if match(raw, r'(?i)user not in sudoers|user not authorized on host|command not allowed|incorrect password attempt') { false } else if is_string(command.command) && contains(raw, "TTY=") && contains(raw, "PWD=") && contains(raw, "USER=") { true } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "sudo",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "privilege",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

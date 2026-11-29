@@ -1,0 +1,37 @@
+# systemd-udevd journal messages.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  udev_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(._SYSTEMD_UNIT == "systemd-udevd.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "systemd-udevd") { abort }
+
+
+      outcome = if contains(raw, "Failed to parse") { false } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "udev",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "device_configuration",
+        "category": "system",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

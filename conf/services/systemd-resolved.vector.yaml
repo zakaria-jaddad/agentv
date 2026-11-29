@@ -1,0 +1,37 @@
+# systemd-resolved daemon journal and DNSSEC diagnostics.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  systemd_resolved_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(._SYSTEMD_UNIT == "systemd-resolved.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "systemd-resolved") { abort }
+
+
+      outcome = if contains(raw, "DNSSEC validation failed") { false } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "systemd-resolved",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "dns",
+        "category": "system",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

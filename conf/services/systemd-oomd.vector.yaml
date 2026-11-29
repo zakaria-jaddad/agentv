@@ -1,0 +1,37 @@
+# systemd-oomd daemon diagnostics.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  systemd_oomd_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(._SYSTEMD_UNIT == "systemd-oomd.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "systemd-oomd") { abort }
+
+
+      outcome = if starts_with(raw, "Failed to kill") { false } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "systemd-oomd",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "resource_management",
+        "category": "system",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

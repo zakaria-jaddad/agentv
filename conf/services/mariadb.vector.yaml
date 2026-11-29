@@ -1,0 +1,41 @@
+# MariaDB Server Audit CSV. The audit file must use native plugin formatting.
+sources:
+  mariadb_files:
+    type: file
+    include: ["/host/logs/mariadb/server_audit.log"]
+    read_from: beginning
+
+transforms:
+  mariadb_event:
+    type: remap
+    inputs: [mariadb_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      # The object column may contain a comma-delimited, quoted query.
+      fields = parse_regex!(raw, r'^(?P<time>[^,]+),(?P<server>[^,]*),(?P<username>[^,]*),(?P<host>[^,]*),(?P<connection>[^,]*),(?P<query>[^,]*),(?P<operation>[^,]*),(?P<database>[^,]*),(?P<object>.*),(?P<retcode>\d+)\s*$')
+      retcode = to_int!(fields.retcode)
+      native.audit = {
+        "server": fields.server, "username": fields.username, "host": fields.host,
+        "connection_id": fields.connection, "query_id": fields.query, "database": fields.database,
+        "object": fields.object
+      }
+      native.operation = fields.operation
+      native.retcode = retcode
+
+      . = {
+        "timestamp": parse_timestamp(fields.time, format: "%Y%m%d %H:%M:%S", timezone: "UTC") ?? null,
+        "message": raw,
+        "service": "mariadb",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "database",
+        "category": "security",
+        "success": retcode == 0,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

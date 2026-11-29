@@ -1,0 +1,34 @@
+# Apache HTTPD ErrorLog, preserving diagnostic IDs.
+sources:
+  apache_files:
+    type: file
+    include: ["/host/logs/apache/error.log", "/host/logs/apache/error_log"]
+    read_from: beginning
+
+transforms:
+  apache_event:
+    type: remap
+    inputs: [apache_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      fields = parse_regex(raw, r'\b(?P<id>AH\d+):') ?? {}
+      native.diagnostic_id = fields.id
+
+      outcome = if match(raw, r'AH(?:01630|01797|01617):') { false } else { null }
+      . = {
+        "timestamp": null,
+        "message": raw,
+        "service": "apache",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "http_security",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

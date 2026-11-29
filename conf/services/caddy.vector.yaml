@@ -1,0 +1,39 @@
+# Caddy runtime JSON including admin API request errors.
+sources:
+  caddy_files:
+    type: file
+    include: ["/host/logs/caddy/runtime.jsonl"]
+    read_from: beginning
+
+transforms:
+  caddy_event:
+    type: remap
+    inputs: [caddy_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native = object!(parse_json!(raw))
+
+
+      epoch, err = to_float(native.ts)
+      time = if native.ts != null && err == null {
+        micros = to_int(epoch * 1000000.0)
+        from_unix_timestamp(micros, unit: "microseconds") ?? null
+      } else { null }
+      outcome = if is_integer(native.status_code) { (to_int(native.status_code) ?? 500) < 400 } else { null }
+      . = {
+        "timestamp": time,
+        "message": string(native.msg) ?? raw,
+        "service": "caddy",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "http_security",
+        "category": "web",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

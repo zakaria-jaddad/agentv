@@ -1,0 +1,40 @@
+# NetworkManager internal audit messages from the daemon journal.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  networkmanager_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(._SYSTEMD_UNIT == "NetworkManager.service" || ((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "NetworkManager") { abort }
+      fields = parse_regex(raw, r'\bop="(?P<name>[^"]+)"') ?? {}
+      native.operation = fields.name
+      fields = parse_regex(raw, r'\bresult="(?P<value>[^"]+)"') ?? {}
+      native.result = fields.value
+
+      outcome = if native.result == "success" { true } else if native.result == "fail" { false } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "networkmanager",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "network_configuration",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

@@ -1,0 +1,71 @@
+# Nginx host access/error files and logs for the explicitly named Compose container.
+sources:
+  nginx_container_logs:
+    type: docker_logs
+    docker_host: unix:///var/run/docker.sock
+    include_containers: [nginx]
+  nginx_access_files:
+    type: file
+    include: ["/host/logs/nginx/access.log", "/log/var/logs/nginx/access.log"]
+    read_from: beginning
+  nginx_error_files:
+    type: file
+    include: ["/host/logs/nginx/error.log", "/log/var/logs/nginx/error.log"]
+    read_from: beginning
+
+transforms:
+  nginx_event:
+    type: remap
+    inputs: [nginx_container_logs, nginx_access_files, nginx_error_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      docker = .source_type == "docker_logs" || exists(.container_id)
+      if docker && .container_name != "nginx" { abort }
+      is_error = if docker { .stream == "stderr" } else { ends_with(string!(.file), "/error.log") }
+      parsed = if is_error { parse_nginx_log!(raw, "error") } else { parse_nginx_log!(raw, "combined") }
+      status_code = to_int(parsed.status)
+      status = if is_integer(parsed.status) { parsed.status } else { null }
+      size = if is_integer(parsed.size) { parsed.size } else { null }
+      request = if is_string(parsed.request) {
+        parse_regex(parsed.request, r'^(?P<method>\S+)\s+(?P<path>\S+)\s+(?P<protocol>\S+)') ?? null
+      } else { null }
+      container = if docker {
+        {"id": .container_id, "name": .container_name, "image": .image, "created_at": .container_created_at}
+      } else { null }
+      source_type = if docker { "docker" } else { "file" }
+      stream = if docker { string(.stream) ?? "stdout" } else { string!(.file) }
+      event_type = if is_error || (is_integer(status) && status_code >= 500) { "server error" } else if is_integer(status) && status_code >= 400 { "client error" } else { "access" }
+      category = if event_type == "server error" { "system" } else if event_type == "client error" { "security" } else { "web" }
+
+      outcome = if is_integer(status) {
+        status_code >= 200 && status_code < 300
+      } else if is_error && match(raw, r'access forbidden by rule|limiting requests, excess:') {
+        false
+      } else { null }
+      . = {
+        "timestamp": parsed.timestamp,
+        "message": raw,
+        "service": "nginx",
+        "sourceType": source_type,
+        "stream": stream,
+        "type": event_type,
+        "category": category,
+        "success": outcome,
+        "clientIp": parsed.client,
+        "hostIp": .host,
+        "rawEvent": raw,
+        "metadata": {
+          "http": {
+            "client": {"ip": parsed.client},
+            "request": request,
+            "response": {"status": status, "size": size},
+            "referer": parsed.referer,
+            "agent": parsed.agent
+          },
+          "container": container,
+          "host": .host,
+          "nginx": parsed
+        }
+      }

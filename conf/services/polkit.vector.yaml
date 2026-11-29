@@ -1,0 +1,37 @@
+# Polkit interactive authorization decisions.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  polkit_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(((string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? "")) == "polkitd") { abort }
+
+
+      outcome = if contains(raw, "FAILED to authenticate") { false } else if contains(raw, "successfully authenticated") { true } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "polkit",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "authorization",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

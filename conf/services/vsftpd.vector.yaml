@@ -1,0 +1,33 @@
+# vsftpd native log, preserving authentication and operation results.
+sources:
+  vsftpd_files:
+    type: file
+    include: ["/host/logs/vsftpd/vsftpd.log"]
+    read_from: beginning
+
+transforms:
+  vsftpd_event:
+    type: remap
+    inputs: [vsftpd_files]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.ftp = parse_regex(raw, r'\[pid \d+\]\s+\[(?P<user>[^]]+)\]\s+(?P<result>OK|FAIL)\s+(?P<operation>[A-Z]+)') ?? {}
+
+      outcome = if contains(raw, " FAIL ") { false } else if contains(raw, " OK ") { true } else { null }
+      . = {
+        "timestamp": null,
+        "message": raw,
+        "service": "vsftpd",
+        "sourceType": "file",
+        "stream": string(.file) ?? "file",
+        "type": "ftp",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }

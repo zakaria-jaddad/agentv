@@ -1,0 +1,37 @@
+# rpc.mountd decisions reported by the daemon journal.
+sources:
+  host_journal:
+    type: journald
+    journal_directory: /host/journal
+    journalctl_path: /usr/bin/journalctl
+    current_boot_only: false
+    since_now: true
+
+transforms:
+  nfs_event:
+    type: remap
+    inputs: [host_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      native.MESSAGE = raw
+      if !(._SYSTEMD_UNIT == "nfs-mountd.service" || includes(["rpc.mountd", "mountd"], (string(._COMM) ?? string(.SYSLOG_IDENTIFIER) ?? ""))) { abort }
+
+
+      outcome = if contains(raw, "refused mount request") { false } else if contains(raw, "authenticated mount request") { true } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "nfs",
+        "sourceType": "journald",
+        "stream": string(._SYSTEMD_UNIT) ?? string(.SYSLOG_IDENTIFIER) ?? "journal",
+        "type": "mount",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": encode_json(.),
+        "metadata": native
+      }

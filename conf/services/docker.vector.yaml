@@ -1,0 +1,33 @@
+# CLI stderr from explicitly labeled Docker management workloads.
+sources:
+  docker_cli_logs:
+    type: docker_logs
+    docker_host: unix:///var/run/docker.sock
+    include_labels: ["org.assas.agentv.log-source=docker-cli"]
+
+transforms:
+  docker_event:
+    type: remap
+    inputs: [docker_cli_logs]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      raw = string!(.message)
+      native = .
+      if .stream != "stderr" || .container_name == "nginx" { abort }
+
+      outcome = if match(raw, r'(?i)authorization denied by plugin|denied by plugin|remote trust data does not exist|error response from daemon') { false } else { null }
+      . = {
+        "timestamp": .timestamp,
+        "message": raw,
+        "service": "docker",
+        "sourceType": "docker",
+        "stream": string(.stream) ?? "stderr",
+        "type": "container_management",
+        "category": "security",
+        "success": outcome,
+        "clientIp": null,
+        "hostIp": null,
+        "rawEvent": raw,
+        "metadata": native
+      }
