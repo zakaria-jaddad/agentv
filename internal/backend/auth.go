@@ -7,14 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/zakaria-jaddad/agentv/internal/agentv"
 )
 
 type data struct {
-	AgentId   int    `json:"agentId"`
+	AgentId   string `json:"agentId"`
 	SocketURL string `json:"socketUrl"`
 }
 
@@ -31,13 +33,39 @@ type NormalizedResponse struct {
 	Data json.RawMessage `json:"data"`
 }
 
+// hostIP prefers a non-loopback IPv4 address, with IPv6 as a fallback.
+func hostIP() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	var ipv6 string
+	for _, addr := range addrs {
+		network, ok := addr.(*net.IPNet)
+		if !ok || !network.IP.IsGlobalUnicast() {
+			continue
+		}
+		if ip := network.IP.To4(); ip != nil {
+			return ip.String()
+		}
+		if ipv6 == "" {
+			ipv6 = network.IP.String()
+		}
+	}
+	return ipv6
+}
+
 func (c *Client) Authenticate(agentv *agentv.Agentv, ctx context.Context) (*AuthResponse, error) {
 
-	payload := map[string]string{
+	payload := map[string]any{
 		"hostname":     agentv.Hostname,
 		"platform":     agentv.OS,
 		"architecture": agentv.Architecture,
 		"token":        c.installationToken,
+		"pid":          os.Getpid(),
+	}
+	if ip := hostIP(); ip != "" {
+		payload["ip"] = ip
 	}
 
 	body, err := json.Marshal(payload)

@@ -255,3 +255,16 @@ func (v *Vector) IsRunning() bool {
 	defer v.mu.RUnlock()
 	return v.current != nil
 }
+
+func (v *Vector) Snapshot() (VectorStatus, *int) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+
+	if (v.status == VectorRunning || v.status == VectorStopping) &&
+		v.current != nil && v.current.cmd.Process != nil {
+		pid := v.current.cmd.Process.Pid
+		return v.status, &pid
+	}
+
+	return v.status, nil
+}

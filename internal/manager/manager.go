@@ -135,11 +135,13 @@ func (m *Manager) publishSnapshot(heartbeat bool) {
 		return
 	}
 	if heartbeat {
-		if err := m.BackendClient.EmitHeartbeat(status); err != nil && !errors.Is(err, backend.ErrBackendUnavailable) {
+		if err := m.BackendClient.EmitHeartbeat(); err != nil && !errors.Is(err, backend.ErrBackendUnavailable) {
 			log.Printf("failed to emit heartbeat: %v", err)
 		}
 	}
-	if err := m.BackendClient.EmitSubAgentStatus(m.Vector.Status()); err != nil && !errors.Is(err, backend.ErrBackendUnavailable) {
+	vectorStatus, pid := m.Vector.Snapshot()
+	if err := m.BackendClient.EmitSubAgentStatus(vectorStatus, pid); err != nil &&
+		!errors.Is(err, backend.ErrBackendUnavailable) {
 		log.Printf("failed to reconcile vector status: %v", err)
 	}
 }

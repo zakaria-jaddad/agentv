@@ -16,7 +16,7 @@ var ErrBackendUnavailable = errors.New("backend socket is unavailable")
 
 type EventHandler func() error
 
-func (c *Client) Connect(socketURL string, agentId int) error {
+func (c *Client) Connect(socketURL string, agentId string) error {
 
 	opts := socket.DefaultOptions()
 	opts.SetAutoConnect(false)

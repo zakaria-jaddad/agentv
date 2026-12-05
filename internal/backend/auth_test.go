@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/zakaria-jaddad/agentv/internal/agentv"
@@ -19,15 +20,19 @@ func TestAuthenticateMatchesBackendContract(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		var payload map[string]string
+		var payload map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
 		}
-		want := map[string]string{
+		want := map[string]any{
 			"token":        "test-token",
 			"hostname":     "host",
 			"platform":     "linux",
 			"architecture": "amd64",
+			"pid":          float64(os.Getpid()),
+		}
+		if ip := hostIP(); ip != "" {
+			want["ip"] = ip
 		}
 		if !maps.Equal(payload, want) {
 			t.Errorf("authentication payload = %v, want %v", payload, want)
@@ -36,7 +41,7 @@ func TestAuthenticateMatchesBackendContract(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(map[string]any{
 			"success": true, "statusCode": http.StatusCreated,
-			"data": map[string]any{"agentId": 7, "socketUrl": "http://backend/agents"},
+			"data": map[string]any{"agentId": "00000000-0000-4000-8000-000000000007", "socketUrl": "http://backend/agents"},
 		})
 	}))
 	defer server.Close()
@@ -45,7 +50,7 @@ func TestAuthenticateMatchesBackendContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Data.AgentId != 7 || response.Data.SocketURL != "http://backend/agents" {
+	if response.Data.AgentId != "00000000-0000-4000-8000-000000000007" || response.Data.SocketURL != "http://backend/agents" {
 		t.Fatalf("unexpected authentication response: %+v", response.Data)
 	}
 }

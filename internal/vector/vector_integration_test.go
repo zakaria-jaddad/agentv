@@ -84,13 +84,19 @@ func startHelper(t *testing.T, ctx context.Context, ignoreInterrupt bool) (*Vect
 			t.Error(err)
 		}
 	})
+	waitForHelperReady(t, cfg.Ready, p)
+	return v, p, cfg.Flushed
+}
+
+func waitForHelperReady(t *testing.T, ready string, p *vectorProcess) {
+	t.Helper()
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if _, err := os.Stat(cfg.Ready); err == nil {
-			break
+		if _, err := os.Stat(ready); err == nil {
+			return
 		}
 		select {
 		case <-p.done:
@@ -100,7 +106,41 @@ func startHelper(t *testing.T, ctx context.Context, ignoreInterrupt bool) (*Vect
 		case <-ticker.C:
 		}
 	}
-	return v, p, cfg.Flushed
+}
+
+func TestVectorSnapshotReportsChildPIDAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	v, initial, flushed := startHelper(t, ctx, false)
+	status, pid := v.Snapshot()
+	if status != VectorRunning || pid == nil || *pid != initial.cmd.Process.Pid {
+		t.Fatalf("initial snapshot = %s with PID %v, want running with child PID %d", status, pid, initial.cmd.Process.Pid)
+	}
+
+	ready := filepath.Join(filepath.Dir(flushed), "ready")
+	if err := os.Remove(ready); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Restart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v.mu.RLock()
+	restarted := v.current
+	v.mu.RUnlock()
+	if restarted == nil || restarted == initial {
+		t.Fatal("restart did not start a replacement process")
+	}
+	waitForHelperReady(t, ready, restarted)
+
+	status, pid = v.Snapshot()
+	if status != VectorRunning || pid == nil || *pid != restarted.cmd.Process.Pid {
+		t.Fatalf("restart snapshot = %s with PID %v, want running with child PID %d", status, pid, restarted.cmd.Process.Pid)
+	}
+	if err := v.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if status, pid = v.Snapshot(); status != VectorStopped || pid != nil {
+		t.Fatalf("stop snapshot = %s with PID %v, want stopped with no PID", status, pid)
+	}
 }
 
 func TestVectorStopFlushesAndReapsProcess(t *testing.T) {

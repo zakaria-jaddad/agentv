@@ -25,7 +25,7 @@ const (
 )
 
 type Agentv struct {
-	Id           int
+	Id           string
 	Name         string
 	Hostname     string
 	OS           string

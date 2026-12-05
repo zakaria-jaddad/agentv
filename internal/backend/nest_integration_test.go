@@ -81,7 +81,7 @@ func TestClientNestJSProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if auth.Data.AgentId != 7 || auth.Data.SocketURL != baseURL+"/agents" {
+	if auth.Data.AgentId != "00000000-0000-4000-8000-000000000007" || auth.Data.SocketURL != baseURL+"/agents" {
 		t.Fatalf("REST authentication contract mismatch: %+v", auth.Data)
 	}
 	if err := c.Connect(auth.Data.SocketURL, auth.Data.AgentId); err != nil {
@@ -97,9 +97,9 @@ func TestClientNestJSProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, emit := range []func() error{
-		func() error { return c.EmitHeartbeat(c.ConnectionStatus()) },
+		func() error { return c.EmitHeartbeat() },
 		func() error { return c.EmitAgentData(bridge.EventData(`{"message":"from-go"}`)) },
-		func() error { return c.EmitSubAgentStatus(vector.VectorStopped) },
+		func() error { return c.EmitSubAgentStatus(vector.VectorStopped, nil) },
 	} {
 		for {
 			if err := emit(); err == nil {
@@ -125,12 +125,13 @@ func TestClientNestJSProtocol(t *testing.T) {
 		}
 		var state struct {
 			Agent struct {
-				ConnectionStatus string
-				SubagentStatus   string
+				Status         string
+				SubagentStatus string
+				Pid            int
 			}
 			Events []struct {
 				Raw     string
-				AgentId int
+				AgentId string
 			}
 		}
 		err = json.NewDecoder(response.Body).Decode(&state)
@@ -138,8 +139,11 @@ func TestClientNestJSProtocol(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(state.Events) == 1 && state.Agent.ConnectionStatus == "connected" {
-			if state.Events[0].Raw != `{"message":"from-go"}` || state.Events[0].AgentId != 7 {
+		if len(state.Events) == 1 && state.Agent.Status == "ONLINE" {
+			if state.Agent.Pid != os.Getpid() {
+				t.Fatalf("authentication PID = %d, want %d", state.Agent.Pid, os.Getpid())
+			}
+			if state.Events[0].Raw != `{"message":"from-go"}` || state.Events[0].AgentId != "00000000-0000-4000-8000-000000000007" {
 				t.Fatalf("telemetry payload contract mismatch: %+v", state.Events)
 			}
 			break
@@ -150,6 +154,22 @@ func TestClientNestJSProtocol(t *testing.T) {
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
+	startPID, restartPID := 51401, 51402
+	for _, snapshot := range []struct {
+		name   string
+		status vector.VectorStatus
+		pid    *int
+	}{
+		{"first start", vector.VectorRunning, &startPID},
+		{"restart replaces PID while status stays running", vector.VectorRunning, &restartPID},
+		{"stop clears PID", vector.VectorStopped, nil},
+	} {
+		if err := c.EmitSubAgentStatus(snapshot.status, snapshot.pid); err != nil {
+			t.Fatalf("%s: emit Vector snapshot: %v", snapshot.name, err)
+		}
+		waitForVectorSnapshot(t, ctx, baseURL, auth.Data.AgentId, snapshot.status, snapshot.pid)
+	}
+
 	for _, tc := range []struct {
 		path   string
 		status int
@@ -159,48 +179,12 @@ func TestClientNestJSProtocol(t *testing.T) {
 		{"astop", http.StatusAccepted},
 	} {
 		if tc.path == "vstop" {
-			for {
-				err := c.EmitSubAgentStatus(vector.VectorRunning)
-				if err == nil {
-					break
-				}
-				if !errors.Is(err, ErrBackendUnavailable) {
-					t.Fatal(err)
-				}
-				select {
-				case <-ctx.Done():
-					t.Fatal("status emit timed out")
-				case <-time.After(5 * time.Millisecond):
-				}
+			if err := c.EmitSubAgentStatus(vector.VectorRunning, &restartPID); err != nil {
+				t.Fatal(err)
 			}
-			for {
-				request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/agents/7", nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				response, err := http.DefaultClient.Do(request)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var state struct {
-					Data struct{ SubagentStatus string }
-				}
-				err = json.NewDecoder(response.Body).Decode(&state)
-				response.Body.Close()
-				if err != nil {
-					t.Fatal(err)
-				}
-				if state.Data.SubagentStatus == "running" {
-					break
-				}
-				select {
-				case <-ctx.Done():
-					t.Fatal("backend status snapshot did not update")
-				case <-time.After(5 * time.Millisecond):
-				}
-			}
+			waitForVectorSnapshot(t, ctx, baseURL, auth.Data.AgentId, vector.VectorRunning, &restartPID)
 		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/agents/"+tc.path, strings.NewReader(`{"agentId":7}`))
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/agents/"+tc.path, strings.NewReader(`{"agentId":"00000000-0000-4000-8000-000000000007"}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -221,5 +205,49 @@ func TestClientNestJSProtocol(t *testing.T) {
 	case <-shutdown:
 	case <-ctx.Done():
 		t.Fatal("shutdown was not requested")
+	}
+}
+
+func waitForVectorSnapshot(t *testing.T, ctx context.Context, baseURL, agentID string, status vector.VectorStatus, pid *int) {
+	t.Helper()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/agents/"+agentID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatalf("read Vector snapshot for %s: %v", status, err)
+		}
+		var state struct {
+			Data struct {
+				SubagentStatus vector.VectorStatus
+				SubagentPid    json.RawMessage
+			}
+		}
+		err = json.NewDecoder(response.Body).Decode(&state)
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK || err != nil {
+			t.Fatalf("read Vector snapshot: HTTP %d, decode error: %v", response.StatusCode, err)
+		}
+
+		var actualPID *int
+		if err := json.Unmarshal(state.Data.SubagentPid, &actualPID); err != nil {
+			t.Fatalf("invalid Vector PID field %q: %v", state.Data.SubagentPid, err)
+		}
+		pidMatches := pid == nil && actualPID == nil ||
+			pid != nil && actualPID != nil && *pid == *actualPID
+		if state.Data.SubagentStatus == status && pidMatches {
+			return
+		}
+
+		select {
+		case <-ctx.Done():
+			t.Fatalf("Vector snapshot did not reach %s: last received %s with PID %s", status, state.Data.SubagentStatus, state.Data.SubagentPid)
+		case <-ticker.C:
+		}
 	}
 }

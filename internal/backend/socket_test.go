@@ -14,7 +14,7 @@ import (
 func preparedClient(t *testing.T) *Client {
 	t.Helper()
 	c := NewClient("http://127.0.0.1:1", "test-token")
-	if err := c.Connect("http://127.0.0.1:1/agents", 7); err != nil {
+	if err := c.Connect("http://127.0.0.1:1/agents", "00000000-0000-4000-8000-000000000007"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Disconnect)

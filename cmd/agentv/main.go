@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	log.Println("Process id: ", os.Getegid())
+	log.Println("Process id: ", os.Getpid())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -83,7 +83,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
-	log.Printf("Agent Authenticated as %d\n", auth.Data.AgentId)
+	log.Printf("Agent Authenticated as %s\n", auth.Data.AgentId)
 
 	agent.Id = auth.Data.AgentId
 
